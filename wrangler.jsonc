@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "travel",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    // The assets router serves index.html for unknown paths. Do NOT also add a
+    // _redirects file — layering /* -> /index.html on top of this is rejected
+    // as an infinite loop.
+    "not_found_handling": "single-page-application"
+  }
+}

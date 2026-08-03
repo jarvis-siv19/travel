@@ -1,0 +1,6 @@
+node_modules
+dist
+.geo-cache
+.DS_Store
+.wrangler
+*.local
