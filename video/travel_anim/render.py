@@ -61,8 +61,10 @@ class Engine:
     def render_frame(self, fr):
         img = self.globe.draw(fr["center"], fr["R"], fr["completed"],
                               fr["leg"], fr["progress"], fr["vehicle"],
-                              multicolor=fr["finale_t"] is not None)
-        return self.hud.draw(img, fr["cum"], fr["leg"], fr["hook"], fr["finale_t"])
+                              multicolor=fr["finale_t"] is not None,
+                              vehicles=fr.get("vehicles"))
+        return self.hud.draw(img, fr["cum"], fr["leg"], fr["hook"],
+                             fr["finale_t"], cards=fr.get("cards"))
 
     def test_frames(self, out_dir):
         os.makedirs(out_dir, exist_ok=True)

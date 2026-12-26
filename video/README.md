@@ -56,11 +56,19 @@ tests/         smoke tests
 - **train** — smooth bowed curve (public OSRM has no rail profile).
 
 Motion feel: `ease_cruise` per leg (accelerate, cruise, decelerate into
-arrival), banking derived from path curvature, subtle bob/vibration on
-land vehicles, camera look-ahead toward vehicle+destination, pre-zoom
-toward the next leg in the final quarter, slow orbit drift on long
-flights, progressive trail with fading tail, origin label fade-out,
-destination label fade-in + arrival pin pulse.
+arrival), banking derived from path curvature, camera look-ahead toward
+vehicle+destination, slow orbit drift on long flights, progressive trail
+with fading tail, origin label fade-out, destination label fade-in +
+arrival pin pulse.
+
+Transitions (v9): no cuts between transports. Between every pair of
+legs is an explicit transition phase (longer for mode changes / zoom
+jumps): the camera zooms out, flies to the next departure and zooms
+back in; the outgoing vehicle fades/scales down at arrival while the
+incoming fades/scales in at its origin; the HUD card crossfades. The
+whole camera track (centre + log-radius) is temporally smoothed
+forward+backward, so per-frame camera deltas cannot spike at leg
+boundaries.
 
 ## Adding a trip / new config
 

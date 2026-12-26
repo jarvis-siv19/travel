@@ -240,8 +240,10 @@ class Globe:
         else:
             d.line(xy, fill=col + (alpha,), width=width, joint="curve")
 
-    def draw(self, center, R, completed, current=None, progress=0.0, vehicle=None, multicolor=False):
-        """vehicle: dict(pos, alt, tangent, bank, bob, scale) or None."""
+    def draw(self, center, R, completed, current=None, progress=0.0, vehicle=None,
+             multicolor=False, vehicles=None):
+        """vehicles: [{leg, progress, vehicle, alpha}] for handoffs;
+        falls back to the single current/vehicle pair."""
         img = self.BG.copy()
         d = ImageDraw.Draw(img, "RGBA")
         if R < 2600:
@@ -269,35 +271,47 @@ class Globe:
                 self._trail(d, M, R, leg, 1.0, 215, 4, color=palette[i % len(palette)])
             else:
                 self._trail(d, M, R, leg, 1.0, comp_alpha, 4)
-        if current is not None:
-            col = self.colors[current["mode"]]
-            # origin label fades out, destination fades in + arrival pulse
-            for pt, name, alpha, pulse in [
-                    (current["a"], current["from"], int(255 * max(0, 1 - progress * 2.2)), 0.0),
-                    (current["b"], current["to"], int(255 * min(1, progress * 1.6)),
-                     max(0.0, (progress - 0.88) / 0.12))]:
-                p = pt @ M.T
-                if p[2] > 0.02:
-                    self._pin(d, self.CX + R * p[0], self.CY - R * p[1], col,
-                              pulse=pulse, label=name, label_alpha=alpha)
-            self._trail(d, M, R, current, progress, 255, 7, fading=True)
-            if vehicle is not None:
-                pos = vehicle["pos"] * (1 + vehicle["alt"])
-                p = pos @ M.T
-                if p[2] > 0.0:
-                    hx, hy = self.CX + R * p[0], self.CY - R * p[1]
-                    # heading: project tangent tip
-                    tip = (vehicle["pos"] + vehicle["tangent"] * 0.02) @ M.T
+        entries = vehicles
+        if entries is None and current is not None:
+            entries = [dict(leg=current, progress=progress, vehicle=vehicle, alpha=1.0)]
+        for entry in entries or []:
+            leg, prog = entry["leg"], entry["progress"]
+            alpha = max(0.0, min(1.0, entry.get("alpha", 1.0)))
+            if alpha <= 0.01:
+                continue
+            col = self.colors[leg["mode"]]
+            # origin label fades out, destination fades in + arrival pulse;
+            # both scaled by the leg's handoff alpha
+            for pt, name, la, pulse in [
+                    (leg["a"], leg["from"], int(255 * alpha * max(0, 1 - prog * 2.2)), 0.0),
+                    (leg["b"], leg["to"], int(255 * alpha * min(1, prog * 1.6)),
+                     max(0.0, (prog - 0.88) / 0.12))]:
+                pp = pt @ M.T
+                if pp[2] > 0.02:
+                    self._pin(d, self.CX + R * pp[0], self.CY - R * pp[1], col,
+                              pulse=pulse * alpha, label=name, label_alpha=la)
+            self._trail(d, M, R, leg, prog, int(255 * alpha), 7, fading=True)
+            veh = entry.get("vehicle")
+            if veh is not None:
+                pos = veh["pos"] * (1 + veh["alt"])
+                pp = pos @ M.T
+                if pp[2] > 0.0:
+                    hx, hy = self.CX + R * pp[0], self.CY - R * pp[1]
+                    tip = (veh["pos"] + veh["tangent"] * 0.02) @ M.T
                     tx, ty = self.CX + R * tip[0], self.CY - R * tip[1]
                     angle = math.degrees(math.atan2(tx - hx, -(ty - hy)))
-                    vscale = vehicle.get("scale", 1.0)
-                    sp = vehicle_img(current["mode"], angle, vscale, bank=vehicle.get("bank", 0.0))
-                    # shadow separates with altitude
-                    sep = 10 + vehicle["alt"] * 260
-                    sh = shadow_img(sp, alpha=int(120 - min(70, vehicle["alt"] * 220)),
-                                    blur=int(6 + vehicle["alt"] * 40))
+                    sp = vehicle_img(leg["mode"], angle, veh.get("scale", 1.0),
+                                     bank=veh.get("bank", 0.0))
+                    if alpha < 0.999:
+                        sp = sp.copy()
+                        sp.putalpha(sp.getchannel("A").point(
+                            lambda a: int(a * alpha)))
+                    sep = 10 + veh["alt"] * 260
+                    sh = shadow_img(sp, alpha=int((120 - min(70, veh["alt"] * 220)) * alpha),
+                                    blur=int(6 + veh["alt"] * 40))
                     img.paste(sh, (int(hx - sp.width / 2 + sep * 0.6),
                                    int(hy - sp.height / 2 + sep)), sh)
-                    bob = vehicle.get("bob", 0.0)
-                    img.paste(sp, (int(hx - sp.width / 2), int(hy - sp.height / 2 + bob)), sp)
+                    bob = veh.get("bob", 0.0)
+                    img.paste(sp, (int(hx - sp.width / 2),
+                                   int(hy - sp.height / 2 + bob)), sp)
         return img

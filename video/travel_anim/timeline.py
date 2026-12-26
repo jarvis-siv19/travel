@@ -1,7 +1,18 @@
-"""Timeline: hook -> legs -> finale, with motion feel per vehicle.
+"""Timeline: hook -> (leg -> transition)* -> finale.
 
 Per frame yields a dict: center, R, completed, leg, progress (eased),
-cum_km, hook, finale_t, vehicle{pos,alt,tangent,bank,bob,scale}.
+cum, hook, finale_t, vehicle, plus v9 handoff fields:
+  vehicles: [{leg, progress, vehicle, alpha}] -- outgoing + incoming
+            during a transition, one entry while travelling;
+  cards:    [(leg, alpha, dy)] -- HUD card crossfade/slide.
+
+Transitions (v9, fixing sudden cuts between transports): between
+every pair of legs there is an explicit transition phase. The camera
+zooms out, flies to the next departure and zooms back in (see
+camera.transition); the outgoing vehicle decelerates into arrival
+then fades/scales down while the incoming fades/scales in at its
+origin; the HUD card crossfades. The whole camera track is then
+temporally smoothed, so no boundary can spike.
 
 Smoothness (v7, fixing the v6 'shaky car'):
 - heading is a chord between points ahead/behind on the path (look-ahead
@@ -24,6 +35,17 @@ def leg_frames(leg):
     if leg["mode"] == "flight":
         return int(min(52, max(28, 26 + leg["km"] / 170)))
     return int(min(54, max(34, 32 + leg["km"] / 200)))
+
+
+def transition_frames(prev, nxt):
+    """Handoff length: longer for mode changes, zoom jumps, gaps."""
+    n = 9
+    if prev["mode"] != nxt["mode"]:
+        n += 4
+    gap = math.acos(max(-1.0, min(1.0, float(prev["b"] @ nxt["a"]))))
+    n += int(min(14, gap * 60))
+    n += int(min(6, abs(math.log(nxt["R"] / prev["R"])) * 2))
+    return min(28, n)
 
 
 def _chord_tangent(path, prog, window):
@@ -110,21 +132,33 @@ class Timeline:
 
     def frames(self):
         legs = self.legs
+        raw = []  # frame dicts with *desired* center/R; smoothed below
+
+        def push(center, R, **kw):
+            d = dict(center=center, R=R, completed=[], leg=None, progress=0,
+                     cum=0.0, hook=False, finale_t=None, vehicle=None,
+                     vehicles=[], cards=[])
+            d.update(kw)
+            raw.append(d)
+
         # hook: far earth, slow rotate, punch in to first leg
-        hook_n = 84
+        hook_n = 72
         start_c, first = vec(18, 60), legs[0]
         for i in range(hook_n):
             t = i / (hook_n - 1)
             if t < 0.55:
                 c = slerp(start_c, vec(16, 72), ease_in_out(t / 0.55))
-                R = 330 + 40 * ease_in_out(t / 0.55)
-                yield dict(center=c, R=R, completed=[], leg=None, progress=0,
-                           cum=0, hook=True, finale_t=None, vehicle=None)
+                push(c, 330 + 40 * ease_in_out(t / 0.55), hook=True)
             else:
                 tt = (t - 0.55) / 0.45
                 c, R = Camera.blend(vec(16, 72), 370, first["mid"], first["R"], tt)
-                yield dict(center=c, R=R, completed=[], leg=None, progress=0,
-                           cum=0, hook=False, finale_t=None, vehicle=None)
+                # first card + vehicle fade in as the punch-in lands
+                a = ease_in_out(max(0.0, (tt - 0.55) / 0.45))
+                v = self._vehicle(first, 0.0, 0)
+                push(c, R, leg=first,
+                     vehicles=[dict(leg=first, progress=0.0, vehicle=v, alpha=a)],
+                     cards=[(first, a, int(36 * (1 - a)))] if a > 0 else [])
+
         cum, completed = 0.0, []
         for idx, leg in enumerate(legs):
             n = leg["frames"]
@@ -132,16 +166,67 @@ class Timeline:
                 t = i / (n - 1) if n > 1 else 1.0
                 prog = ease_cruise(t)
                 vehicle = self._vehicle(leg, prog, i)
-                center, R = self.camera.leg_frame(idx, t, vehicle["pos"])
-                yield dict(center=center, R=R, completed=list(completed), leg=leg,
-                           progress=prog, cum=cum + leg["km"] * prog,
-                           hook=False, finale_t=None, vehicle=vehicle)
-            cum += leg["km"]; completed.append(leg)
-        # finale pull-out to full earth
+                center, R = self.camera.shot(leg, t, vehicle["pos"])
+                push(center, R, completed=list(completed), leg=leg,
+                     progress=prog, cum=cum + leg["km"] * prog, vehicle=vehicle,
+                     vehicles=[dict(leg=leg, progress=prog, vehicle=vehicle, alpha=1.0)],
+                     cards=[(leg, 1.0, 0)])
+            cum += leg["km"]
+            if idx + 1 >= len(legs):
+                completed.append(leg)
+                break
+            # ---- transition phase: vehicle + card + camera handoff ----
+            nxt = legs[idx + 1]
+            tn = transition_frames(leg, nxt)
+            out_v = self._vehicle(leg, 1.0, leg["frames"] - 1)
+            in_v = self._vehicle(nxt, 0.0, 0)
+            for i in range(tn):
+                t = (i + 1) / (tn + 1)  # interior points; ends are leg frames
+                e = ease_in_out(t)
+                center, R = self.camera.transition(leg, nxt, t)
+                # outgoing fades/scales down first, incoming rises late;
+                # brief overlap at the hub, never a pop or teleport
+                out_a = 1.0 - ease_in_out(min(1.0, t / 0.62))
+                in_a = ease_in_out(max(0.0, (t - 0.38) / 0.62))
+                ov = dict(out_v); ov["scale"] = out_v["scale"] * (0.68 + 0.32 * out_a)
+                iv = dict(in_v); iv["scale"] = in_v["scale"] * (0.68 + 0.32 * in_a)
+                vehicles = []
+                if out_a > 0.01:
+                    vehicles.append(dict(leg=leg, progress=1.0, vehicle=ov, alpha=out_a))
+                if in_a > 0.01:
+                    vehicles.append(dict(leg=nxt, progress=0.0, vehicle=iv, alpha=in_a))
+                card_out = 1.0 - ease_in_out(min(1.0, t / 0.55))
+                card_in = ease_in_out(max(0.0, (t - 0.45) / 0.55))
+                cards = []
+                if card_out > 0.01:
+                    cards.append((leg, card_out, int(46 * (1 - card_out))))
+                if card_in > 0.01:
+                    cards.append((nxt, card_in, int(46 * (1 - card_in))))
+                push(center, R, completed=list(completed),
+                     leg=leg if t < 0.5 else nxt,
+                     progress=1.0 if t < 0.5 else 0.0, cum=cum,
+                     vehicle=ov if t < 0.5 else iv,
+                     vehicles=vehicles, cards=cards)
+            completed.append(leg)
+
+        # finale pull-out to full earth; last card/vehicle fade away
         fin_n = 135
         last = legs[-1]
+        last_v = self._vehicle(last, 1.0, last["frames"] - 1)
         for i in range(fin_n):
             t = i / (fin_n - 1)
-            c, R = Camera.blend(last["mid"], last["R"], vec(22, 40), 430, min(1, t / 0.6))
-            yield dict(center=c, R=R, completed=list(completed), leg=None, progress=0,
-                       cum=cum, hook=False, finale_t=min(1, t / 0.75), vehicle=None)
+            c, R = Camera.blend(last["mid"], last["R"], vec(22, 40), 430,
+                                min(1, t / 0.62))
+            a = 1.0 - ease_in_out(min(1.0, t / 0.30))
+            vehicles = ([dict(leg=last, progress=1.0, vehicle=last_v, alpha=a)]
+                        if a > 0.01 else [])
+            push(c, R, completed=list(completed), cum=cum,
+                 finale_t=min(1, t / 0.78), vehicles=vehicles,
+                 cards=[(last, a, int(30 * (1 - a)))] if a > 0.01 else [])
+
+        # one smoothed camera track for the whole film: no boundary spikes
+        centers, radii = Camera.smooth_track([f["center"] for f in raw],
+                                             [f["R"] for f in raw])
+        for f, c, R in zip(raw, centers, radii):
+            f["center"], f["R"] = c, R
+            yield f

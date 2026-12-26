@@ -1,14 +1,19 @@
-"""Continuous camera path.
+"""Continuous camera path (v9: no cuts between transports).
 
-The camera never hard-stops at leg boundaries: each leg's shot blends
-from the previous framing, looks ahead toward the vehicle/destination,
-anticipates the next leg's zoom in its final quarter, and drifts
-gently (slow orbit) during long flights.
+The old camera reset each leg to the *previous leg's midpoint* and
+pre-blended 45% toward the next leg in its final quarter, so the frame
+jumped at every boundary. Now the timeline builds one desired
+(center, log-radius) track for the whole film -- hook, every leg, an
+explicit transition phase between legs, finale -- and this module
+temporally smooths that track (forward+backward exponential passes).
+The rendered camera therefore cannot spike: centre and zoom deltas
+per frame are bounded by construction, and mode/region changes read
+as one fluid zoom-out / fly-over / zoom-in move.
 """
 import math
 import numpy as np
 
-from .geo import slerp, ease_in_out, angle_between
+from .geo import slerp, ease_in_out
 
 
 def leg_radius(leg):
@@ -31,31 +36,68 @@ class Camera:
         for leg in legs:
             leg["R"] = leg_radius(leg)
 
-    def leg_frame(self, idx, t, vehicle_pos):
-        """(center_vec, radius) at leg idx, raw progress t in [0,1]."""
-        leg = self.legs[idx]
-        prev = self.legs[idx - 1] if idx > 0 else leg
-        # arrive at this leg's framing in first 38%, continuous from prev
-        arrive = ease_in_out(min(1.0, t / 0.38))
-        center = slerp(prev["mid"], leg["mid"], arrive)
-        log_r = math.log(prev["R"]) * (1 - arrive) + math.log(leg["R"]) * arrive
-        # look-ahead: bias framing toward vehicle + destination as leg runs
+    def shot(self, leg, t, vehicle_pos):
+        """Desired (center, R) while travelling one leg.
+
+        Framing starts on the leg midpoint and eases its bias toward
+        vehicle+destination; radius breathes slightly (a touch wider
+        at departure/arrival, tightest mid-leg). No reference to the
+        previous/next leg -- continuity is the track smoothing's job.
+        """
+        center = leg["mid"].copy()
         if vehicle_pos is not None:
-            bias = 0.38 * ease_in_out(t) if leg["mode"] != "flight" else 0.22 * ease_in_out(t)
+            bias = 0.38 if leg["mode"] != "flight" else 0.22
             look = slerp(vehicle_pos, leg["b"], 0.35)
-            center = slerp(center, look, bias * arrive)
-        # gentle orbit drift on long flights
+            center = slerp(center, look, bias * ease_in_out(t))
         if leg["mode"] == "flight" and leg["sep"] > 0.35:
             axis = np.cross(leg["a"], leg["b"])
             if np.linalg.norm(axis) > 1e-9:
                 center = _orbit(center, axis, 0.05 * math.sin(math.pi * t))
-        # anticipate next leg: pre-move/pre-zoom in final 25%
-        if idx + 1 < len(self.legs) and t > 0.75:
-            nxt = self.legs[idx + 1]
-            k = ease_in_out((t - 0.75) / 0.25) * 0.45
-            center = slerp(center, nxt["mid"], k)
-            log_r = log_r * (1 - k) + math.log(nxt["R"]) * k
+        # gentle zoom arc: 12% wider at both ends, tightest in the middle
+        R = leg["R"] * (1.0 + 0.12 * (2 * t - 1) ** 2)
+        return center / np.linalg.norm(center), R
+
+    def transition(self, prev, nxt, t):
+        """Desired (center, R) during the handoff between two legs.
+
+        Centre flies from the arrival point to the next departure
+        (usually the same hub), radius bumps *out* first -- wide enough
+        to hold both framings -- then settles into the next leg. The
+        bump is a raised cosine in log-radius, so zoom velocity is
+        zero at both ends of the transition.
+        """
+        e = ease_in_out(max(0.0, min(1.0, t)))
+        center = slerp(prev["b"], nxt["a"], e)
+        # next leg's opening framing (its midpoint), approached late
+        center = slerp(center, nxt["mid"], 0.55 * e * e)
+        log_r = math.log(prev["R"]) * (1 - e) + math.log(nxt["R"]) * e
+        # zoom-out bump: bigger when mode/zoom changes a lot
+        jump = abs(math.log(nxt["R"] / prev["R"]))
+        bump = 0.22 + 0.16 * min(2.0, jump)
+        if prev["mode"] != nxt["mode"]:
+            bump += 0.10
+        log_r += bump * math.sin(math.pi * e) ** 1.5
         return center / np.linalg.norm(center), math.exp(log_r)
+
+    @staticmethod
+    def smooth_track(centers, radii, alpha=0.30, passes=2):
+        """Forward+backward exponential smoothing of the whole track.
+
+        Bounds per-frame centre/zoom deltas (no boundary spikes) while
+        still reaching deep-zoom framings within a leg. Returns lists.
+        """
+        cs = [c / np.linalg.norm(c) for c in centers]
+        lr = [math.log(r) for r in radii]
+        for _ in range(passes):
+            for i in range(1, len(cs)):
+                cs[i] = cs[i - 1] * (1 - alpha) + cs[i] * alpha
+                cs[i] /= np.linalg.norm(cs[i])
+                lr[i] = lr[i - 1] * (1 - alpha) + lr[i] * alpha
+            for i in range(len(cs) - 2, -1, -1):
+                cs[i] = cs[i + 1] * (1 - alpha) + cs[i] * alpha
+                cs[i] /= np.linalg.norm(cs[i])
+                lr[i] = lr[i + 1] * (1 - alpha) + lr[i] * alpha
+        return cs, [math.exp(x) for x in lr]
 
     @staticmethod
     def blend(c0, r0, c1, r1, t):

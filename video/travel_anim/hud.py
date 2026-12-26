@@ -55,7 +55,7 @@ class Hud:
             w2 = d.textlength(label, font=f2)
             d.text((cx - w2 / 2, y + 100), label, font=f2, fill=gold)
 
-    def draw(self, img, cum, leg=None, hook=False, finale_t=None):
+    def draw(self, img, cum, leg=None, hook=False, finale_t=None, cards=None):
         d = ImageDraw.Draw(img, "RGBA")
         W = self.W
         if hook:
@@ -73,27 +73,35 @@ class Hud:
             d.text(((W - w) / 2 - 70, 120), s, font=f, fill=WHITE)
             d.text(((W + w) / 2 - 50, 168), "km", font=self.font(44, 700), fill=MUTED)
             self._center(d, 238, "TRAVELLED IN 2026", self.font(28, 700), MUTED)
-        if leg is not None:
-            y0 = 1560
+        card_list = cards if cards is not None else (
+            [(leg, 1.0, 0)] if leg is not None else [])
+        for cleg, alpha, dy in card_list:
+            if alpha <= 0.01:
+                continue
+            a = int(255 * max(0.0, min(1.0, alpha)))
+            y0 = 1560 + dy
             d.rounded_rectangle([60, y0, W - 60, y0 + 250], radius=28,
-                                fill=(8, 14, 28, 205), outline=(70, 95, 140, 160), width=2)
-            dest = leg["to"].split(" (")[0]
-            d.text((100, y0 + 34), dest, font=self.font(56, 800), fill=WHITE)
-            col = self.colors[leg["mode"]]
-            label = MODE_LABEL[leg["mode"]]
+                                fill=(8, 14, 28, int(205 * alpha)),
+                                outline=(70, 95, 140, int(160 * alpha)), width=2)
+            dest = cleg["to"].split(" (")[0]
+            d.text((100, y0 + 34), dest, font=self.font(56, 800), fill=WHITE + (a,))
+            col = self.colors[cleg["mode"]]
+            label = MODE_LABEL[cleg["mode"]]
             lw = d.textlength(label, font=self.font(32, 800))
             d.rounded_rectangle([W - 100 - lw - 36, y0 + 40, W - 100, y0 + 96],
-                                radius=14, fill=col + (255,))
-            d.text((W - 100 - lw - 18, y0 + 50), label, font=self.font(32, 800), fill=(8, 14, 28))
-            d.text((100, y0 + 122), f'{leg["from"].split(" (")[0]}  →  {dest}',
-                   font=self.font(36, 600), fill=MUTED)
-            d.text((100, y0 + 178), f'+{leg["km"]:,.0f} km', font=self.font(40, 800), fill=col)
-            if leg.get("pending"):
+                                radius=14, fill=col + (a,))
+            d.text((W - 100 - lw - 18, y0 + 50), label,
+                   font=self.font(32, 800), fill=(8, 14, 28, a))
+            d.text((100, y0 + 122), f'{cleg["from"].split(" (")[0]}  \u2192  {dest}',
+                   font=self.font(36, 600), fill=MUTED + (a,))
+            d.text((100, y0 + 178), f'+{cleg["km"]:,.0f} km',
+                   font=self.font(40, 800), fill=col + (a,))
+            if cleg.get("pending"):
                 pw = d.textlength("PENDING", font=self.font(28, 800))
                 d.rounded_rectangle([W - 100 - pw - 32, y0 + 178, W - 100, y0 + 228],
-                                    radius=12, fill=AMBER + (255,))
+                                    radius=12, fill=AMBER + (a,))
                 d.text((W - 100 - pw - 16, y0 + 186), "PENDING",
-                       font=self.font(28, 800), fill=(8, 14, 28))
+                       font=self.font(28, 800), fill=(8, 14, 28, a))
         if finale_t is not None:
             self._stat_row(d, 1120)
             y0 = 1330

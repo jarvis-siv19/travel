@@ -48,9 +48,10 @@ def ease_cruise(t):
     that vehicles don't jerk at leg boundaries.
     """
     t = max(0.0, min(1.0, t))
-    # blend linear (cruise) with smootherstep (soft ends)
+    # blend a little linear (cruise) with smootherstep (soft ends);
+    # end derivative is 0.18, so departures/arrivals do not lurch
     s = t * t * t * (t * (t * 6 - 15) + 10)
-    return 0.45 * t + 0.55 * s
+    return 0.18 * t + 0.82 * s
 
 
 def ease_out(t):
