@@ -9,7 +9,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "geo": "node scripts/build-geo.mjs",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "test": "node scripts/smoke.mjs",
+    "video:dry": "cd video && python3 -m travel_anim --config configs/sivaganesh-2026.json --dry-run",
+    "video:frames": "cd video && python3 -m travel_anim --config configs/sivaganesh-2026.json --test-frames check/",
+    "video": "cd video && python3 -m travel_anim --config configs/sivaganesh-2026.json --out ../travel-reel-2026.mp4",
+    "video:test": "cd video && python3 tests/test_smoke.py"
   },
   "dependencies": {
     "d3-geo": "^3.1.1",

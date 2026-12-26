@@ -4,3 +4,7 @@ dist
 .DS_Store
 .wrangler
 *.local
+__pycache__/
+*.mp4
+video/check/
+video/data/earth_tex.jpg

@@ -50,8 +50,9 @@ That's the whole thing — one command, one process. It opens
 ### Not built yet
 
 The plan runs to six phases; this is the first three. Still to come: `.travel`
-and CSV export/import, the *Build with AI* flow, the animated journey and its
-video export, and the passport-stamp view. The data layer underneath them is
+and CSV export/import, the *Build with AI* flow, and the passport-stamp
+view. The animated journey exists as an offline video engine (below); it
+just isn't wired into the web UI yet. The data layer underneath them is
 already written and tested — `storage.js` normalizes imports today, it just has
 no UI hanging off it yet.
 
@@ -127,7 +128,7 @@ To add another country's states, put its code in `SUBDIVIDED` in
 node scripts/smoke.mjs
 ```
 
-18 checks over the region registry, the geography maths, the domain logic and
+20 checks over the region registry, the geography maths, the domain logic and
 the import normalizer — including a hostile-document case and a full
 export/import round trip. They bundle the real modules with esbuild rather than
 mocking them.
@@ -144,6 +145,30 @@ equirectangular canvas that becomes the sphere's texture, and a raycast returns
 a UV that indexes straight into the pick buffer. Recolouring the whole world on
 a theme change is a repaint, not a geometry rebuild — and nothing has to
 triangulate 280 spherical polygons.
+
+## Video export (offline engine)
+
+`video/` holds **travel_anim**, a Python engine that renders a travel-recap
+video — satellite globe, camera zooming between legs, plane/car/bus/train
+travelling real routes, cumulative-distance HUD — as a 1080×1920 MP4 ready
+for Reels. It reads a route config (`video/configs/*.json`), or convert a
+Passport export directly:
+
+```bash
+python3 video/tools/passport_to_video.py mine.travel -o video/configs/mine.json
+npm run video:dry      # check legs, totals, route coverage
+npm run video:frames   # sample frames to eyeball before rendering
+npm run video          # full render -> travel-reel-2026.mp4
+```
+
+Needs Python 3.10+, numpy, Pillow and ffmpeg. Output is silent on purpose —
+add licensed music in Instagram. Details in [`video/README.md`](video/README.md);
+repo-wide guidance for agents in [`AGENTS.md`](AGENTS.md).
+
+**Want one for your own trips?** [`video/PROMPT.md`](video/PROMPT.md) has a
+copy-paste prompt for Muse or any coding agent: paste it, add your trip
+list, and the agent clones this repo, builds your route config, and renders
+your video.
 
 ## Deploying
 
@@ -181,4 +206,6 @@ src/
 scripts/
   build-geo.mjs        Natural Earth -> committed TopoJSON + registry
   smoke.mjs            headless checks over the pure modules
+video/                 travel_anim video engine (Python) + route configs
+AGENTS.md              repo map and invariants, for AI agents and humans
 ```
