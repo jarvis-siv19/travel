@@ -224,7 +224,9 @@ export function continentBreakdown(visits) {
  * arrive at its destination. This is what the globe animates and the video records.
  */
 export function legsOf(visits) {
-  const ordered = chronological(visits.filter((v) => REAL_STATUSES.includes(v.status)));
+  const ordered = chronological(
+    visits.filter((v) => REAL_STATUSES.includes(v.status) && isDated(v)),
+  );
   const legs = [];
   for (let i = 1; i < ordered.length; i++) {
     const from = ordered[i - 1];

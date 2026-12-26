@@ -6,7 +6,7 @@
  */
 import { isRegion, resolveRegion } from "./regions.js";
 import {
-  DEFAULT_MODE, MIN_YEAR, MODE_IDS, STATUS_IDS, emptyDoc, maxYear, newId,
+  DEFAULT_MODE, MIN_YEAR, MODE_IDS, STATUS_IDS, emptyDoc, maxYear, newId, rankStatus,
 } from "./travelData.js";
 import { DEFAULT_THEME, THEME_IDS } from "./themes.js";
 
@@ -123,6 +123,7 @@ export function normalizeImport(input) {
 
   // ---- visits
   const seen = new Map(); // place|year|month -> index, to merge duplicates
+  const visitIds = new Set();
   const year = maxYear();
 
   for (const v of Array.isArray(raw.visits) ? raw.visits : []) {
@@ -136,7 +137,7 @@ export function normalizeImport(input) {
     const m = clampInt(v.month, 1, 12);
 
     const visit = {
-      id: typeof v.id === "string" && v.id ? v.id : newId("v"),
+      id: typeof v.id === "string" && v.id && !visitIds.has(v.id) ? v.id : newId("v"),
       place,
       status,
       year: y,
@@ -159,10 +160,17 @@ export function normalizeImport(input) {
       const prev = doc.visits[existing];
       prev.notes = prev.notes || visit.notes;
       prev.tripId = prev.tripId ?? visit.tripId;
+      // The stronger claim wins, same rule as byPlace: merging a wishlist
+      // entry into a visited one must not downgrade the visit.
+      if (rankStatus(visit.status) > rankStatus(prev.status)) {
+        prev.status = visit.status;
+        prev.mode = visit.mode;
+      }
       report.merged += 1;
       continue;
     }
     seen.set(key, doc.visits.length);
+    visitIds.add(visit.id);
     doc.visits.push(visit);
   }
 
