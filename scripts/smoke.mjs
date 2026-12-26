@@ -240,5 +240,30 @@ check("import never trusts a hostile document", () => {
   assert.ok(doc.visits[0].order >= 0);
 });
 
+
+check("undated visits make no legs", () => {
+  const legs = travel.legsOf([
+    { id: "1", place: "GB", status: "visited", year: 2020, month: 1, mode: "flight", order: 0 },
+    { id: "2", place: "FR", status: "visited", year: null, month: null, mode: "train", order: 1 },
+    { id: "3", place: "DE", status: "visited", year: 2020, month: 2, mode: "car", order: 2 },
+  ]);
+  assert.equal(legs.length, 1, "an undated visit has no honest place in the route");
+  assert.equal(legs[0].to, "DE");
+});
+
+check("merging duplicates keeps the stronger status and unique ids", () => {
+  const { doc } = storage.normalizeImport({
+    visits: [
+      { id: "same", place: "IT", year: 2023, month: 5, status: "wishlist", mode: "flight" },
+      { id: "same", place: "IT", year: 2023, month: 5, status: "visited", mode: "train" },
+      { id: "same", place: "FR", year: 2023, month: 6, status: "visited" },
+    ],
+  });
+  assert.equal(doc.visits.length, 2);
+  assert.equal(doc.visits[0].status, "visited", "a merge must not downgrade visited to wishlist");
+  assert.equal(doc.visits[0].mode, "train");
+  assert.notEqual(doc.visits[0].id, doc.visits[1].id, "visit ids must stay unique");
+});
+
 await rm(dir, { recursive: true, force: true });
 console.log(`${passed} checks passed${process.exitCode ? " — with failures above" : ""}`);
