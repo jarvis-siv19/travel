@@ -14,9 +14,11 @@ def main(argv=None):
     p.add_argument("--fetch-routes", action="store_true",
                    help="fetch missing OSRM road geometry (cached afterwards)")
     p.add_argument("--dry-run", action="store_true", help="build geometry, print stats, exit")
+    p.add_argument("--speed", type=float, default=1.0,
+                   help="playback speed multiplier (2.0 = half duration)")
     args = p.parse_args(argv)
 
-    eng = Engine(args.config, fetch_routes=args.fetch_routes)
+    eng = Engine(args.config, fetch_routes=args.fetch_routes, speed=args.speed)
     total, by = eng.totals
     cov = eng.coverage
     print(f"legs={len(eng.legs)} total={total:,.1f} km modes={dict(by)}")

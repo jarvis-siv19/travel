@@ -50,13 +50,13 @@ def prepare(cfg, base, fetch_routes=False):
 
 
 class Engine:
-    def __init__(self, config_path, fetch_routes=False):
+    def __init__(self, config_path, fetch_routes=False, speed=1.0):
         self.cfg, self.base = load_config(config_path)
         self.legs, self.totals, self.coverage = prepare(self.cfg, self.base, fetch_routes)
         font_fn = make_font_fn()
         self.globe = Globe(self.cfg, self.base, font_fn)
         self.hud = Hud(self.cfg, self.totals, font_fn)
-        self.timeline = Timeline(self.legs)
+        self.timeline = Timeline(self.legs, speed=speed)
 
     def render_frame(self, fr):
         img = self.globe.draw(fr["center"], fr["R"], fr["completed"],

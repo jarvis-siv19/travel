@@ -15,6 +15,7 @@ python3 -m travel_anim --config configs/sivaganesh-2026.json --dry-run
 python3 -m travel_anim --config configs/sivaganesh-2026.json --test-frames check/
 python3 -m travel_anim --config configs/sivaganesh-2026.json \
     --out out.mp4
+# --speed 2 renders the same film at half duration (motion feel preserved)
 python3 tests/test_smoke.py
 ```
 

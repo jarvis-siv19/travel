@@ -31,13 +31,15 @@ from .geo import vec, slerp, ease_in_out, ease_cruise
 from .camera import Camera
 
 
-def leg_frames(leg):
+def leg_frames(leg, speed=1.0):
     if leg["mode"] == "flight":
-        return int(min(52, max(28, 26 + leg["km"] / 170)))
-    return int(min(54, max(34, 32 + leg["km"] / 200)))
+        n = min(52, max(28, 26 + leg["km"] / 170))
+    else:
+        n = min(54, max(34, 32 + leg["km"] / 200))
+    return max(8, round(n / speed))
 
 
-def transition_frames(prev, nxt):
+def transition_frames(prev, nxt, speed=1.0):
     """Handoff length: longer for mode changes, zoom jumps, gaps."""
     n = 9
     if prev["mode"] != nxt["mode"]:
@@ -45,7 +47,7 @@ def transition_frames(prev, nxt):
     gap = math.acos(max(-1.0, min(1.0, float(prev["b"] @ nxt["a"]))))
     n += int(min(14, gap * 60))
     n += int(min(6, abs(math.log(nxt["R"] / prev["R"])) * 2))
-    return min(28, n)
+    return max(4, round(min(28, n) / speed))
 
 
 def _chord_tangent(path, prog, window):
@@ -73,11 +75,15 @@ def _smooth_series(vecs, alpha):
 
 
 class Timeline:
-    def __init__(self, legs):
+    def __init__(self, legs, speed=1.0):
+        # speed scales every phase's frame count (2.0 = half duration);
+        # smoothing time-constants and banking gain are rescaled to match,
+        # so motion feel is identical, just faster.
+        self.speed = speed
         self.legs = legs
         self.camera = Camera(legs)
         for leg in legs:
-            leg["frames"] = leg_frames(leg)
+            leg["frames"] = leg_frames(leg, speed)
             self._precompute_motion(leg)
 
     def _precompute_motion(self, leg):
@@ -91,7 +97,8 @@ class Timeline:
             prog = ease_cruise(i / (n - 1)) if n > 1 else 1.0
             raw.append(_chord_tangent(leg["path"], prog, window))
             poss.append(leg["path"].position(prog)[0])
-        alpha = 0.45 if leg["mode"] == "flight" else 0.22
+        base = 0.45 if leg["mode"] == "flight" else 0.22
+        alpha = 1 - (1 - base) ** self.speed
         tangents = _smooth_series(raw, alpha)
         # re-project smoothed tangents onto the local tangent plane
         clean = []
@@ -100,7 +107,7 @@ class Timeline:
             clean.append(t / max(1e-12, np.linalg.norm(t)))
         leg["_tangents"] = clean
         # banking from smoothed heading change per frame, low land gain
-        gain = {"flight": 14.0, "train": 3.0}.get(leg["mode"], 4.0)
+        gain = {"flight": 14.0, "train": 3.0}.get(leg["mode"], 4.0) / self.speed
         cap = 1.0 if leg["mode"] == "flight" else 0.35
         banks = [0.0] * n
         for i in range(n):
@@ -122,7 +129,7 @@ class Timeline:
         bank = leg["_banks"][i]
         speed = math.sin(math.pi * max(0.0, min(1.0, prog))) ** 0.5
         # no vibration on road vehicles (v6 shake); train: faint slow sway
-        bob = math.sin(frame_i * 0.35) * 0.4 * speed if leg["mode"] == "train" else 0.0
+        bob = math.sin(frame_i * 0.35 * self.speed) * 0.4 * speed if leg["mode"] == "train" else 0.0
         if leg["mode"] == "flight":
             scale = 0.82 + min(0.55, alt * 2.6)
         else:
@@ -142,7 +149,7 @@ class Timeline:
             raw.append(d)
 
         # hook: far earth, slow rotate, punch in to first leg
-        hook_n = 72
+        hook_n = max(12, round(72 / self.speed))
         start_c, first = vec(18, 60), legs[0]
         for i in range(hook_n):
             t = i / (hook_n - 1)
@@ -177,7 +184,7 @@ class Timeline:
                 break
             # ---- transition phase: vehicle + card + camera handoff ----
             nxt = legs[idx + 1]
-            tn = transition_frames(leg, nxt)
+            tn = transition_frames(leg, nxt, self.speed)
             out_v = self._vehicle(leg, 1.0, leg["frames"] - 1)
             in_v = self._vehicle(nxt, 0.0, 0)
             for i in range(tn):
@@ -210,7 +217,7 @@ class Timeline:
             completed.append(leg)
 
         # finale pull-out to full earth; last card/vehicle fade away
-        fin_n = 135
+        fin_n = max(24, round(135 / self.speed))
         last = legs[-1]
         last_v = self._vehicle(last, 1.0, last["frames"] - 1)
         for i in range(fin_n):
@@ -225,8 +232,9 @@ class Timeline:
                  cards=[(last, a, int(30 * (1 - a)))] if a > 0.01 else [])
 
         # one smoothed camera track for the whole film: no boundary spikes
+        alpha = 1 - (1 - 0.30) ** self.speed
         centers, radii = Camera.smooth_track([f["center"] for f in raw],
-                                             [f["R"] for f in raw])
+                                             [f["R"] for f in raw], alpha=alpha)
         for f, c, R in zip(raw, centers, radii):
             f["center"], f["R"] = c, R
             yield f
