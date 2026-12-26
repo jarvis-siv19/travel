@@ -101,6 +101,10 @@ class Globe:
         out[..., :3] = np.clip(col, 0, 255).astype(np.uint8)
         out[..., 3] = (np.clip((1 - np.sqrt(r2)) * R * scale + 0.5, 0, 1) * 255).astype(np.uint8)
         img = Image.fromarray(out, "RGBA")
+        if R > 2800:
+            # sharpen the small layer, not the full frame (same look,
+            # ~6x cheaper than unsharp after upscale)
+            img = img.filter(ImageFilter.UnsharpMask(radius=1.6, percent=95, threshold=1))
         if scale < 1.0:
             img = img.resize((bw, bh), Image.BILINEAR)
         return img, (x0, y0)
@@ -252,8 +256,6 @@ class Globe:
                 d.ellipse([self.CX - gr, self.CY - gr, self.CX + gr, self.CY + gr],
                           fill=(50, 130, 240, alpha))
         layer, xy = self._layer(center, R)
-        if R > 2800:
-            layer = layer.filter(ImageFilter.UnsharpMask(radius=2.2, percent=95, threshold=1))
         img.paste(layer, xy, layer)
         if R > 2400:
             self._borders_labels(img, center, R, current)
